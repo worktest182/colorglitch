@@ -4,6 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ColorPaint — ColorGlitch</title>
+    <meta name="description" content="Offline-capable architectural paint color selector, lighting simulator, and palette extractor." />
+    <meta property="og:title" content="ColorPaint — ColorGlitch" />
+    <meta property="og:description" content="Offline-capable architectural paint color selector, lighting simulator, and palette extractor." />
+    <meta property="og:type" content="website" />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
@@ -48,7 +52,7 @@
 
         <!-- Canvas для фото-режима (создается автоматически в wall.js, если отсутствует) -->
         <canvas id="visualizerCanvas" style="display: none;"></canvas>
-      </section>      
+      </section>
 
       <aside class="control-panel" aria-label="Панель управления цветом">
         <section class="control-section lighting-section" aria-labelledby="lighting-title">
@@ -106,23 +110,24 @@
           <h2 id="catalog-title">Цвета из каталогов</h2>
           <div class="catalog-input-card">
             <div id="catalog-container" class="input-row catalog-input-row">
-              <input type="text" id="color-input" placeholder="Введите HEX или код цвета (например AP1-1)" />
+              <input type="text" id="color-input" placeholder="Введите HEX, RGB или код цвета (например AP1-1)" aria-label="HEX, RGB или код цвета" aria-describedby="color-input-hint" />
               <button id="applyColorButton" class="control-button" type="button">Применить</button>
             </div>
+            <div id="color-input-hint" class="catalog-input-hint hidden" aria-live="polite"></div>
           </div>
         </section>
 
-<section class="control-section design-solutions-section" aria-labelledby="design-solutions-title">
-  <details class="design-solutions-accordion">
-    <summary class="design-solutions-summary">
-      <h2 id="design-solutions-title">Дизайнерские решения</h2>
-    </summary>
-    
-    <!-- Контейнер для сгенерированных карточек -->
-    <div class="presets-container"></div>
-    
-  </details>
-</section>
+        <section class="control-section design-solutions-section" aria-labelledby="design-solutions-title">
+          <details class="design-solutions-accordion">
+            <summary class="design-solutions-summary">
+              <h2 id="design-solutions-title">Дизайнерские решения</h2>
+            </summary>
+
+            <!-- Контейнер для сгенерированных карточек -->
+            <div class="presets-container"></div>
+
+          </details>
+        </section>
 
         <section class="control-section furniture-section" aria-labelledby="furniture-title">
           <h2 id="furniture-title">Мебель</h2>
@@ -146,9 +151,11 @@
             <p class="active-color-info">Основной цвет: <span id="activeHexValue">#AABBCC</span></p>
           </div>
         </section>
-      </</aside>
+      </aside>
     </main>
 
+    <!-- Статический каталог красок (без fetch, работает по file:// и HTTP) -->
+    <script src="data/final_catalog.js"></script>
     <!-- Подключение JS-модулей в порядке зависимостей -->
     <script src="js/colorScience.js"></script>
     <script src="js/harmony.js"></script>

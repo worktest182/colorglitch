@@ -1,15 +1,16 @@
-
-/* colorScience.js — версия с усиленным порогом кластеризации и упрощённым UMD wrapper
+/* colorScience.js — версия с усиленным порогом кластеризации и оффлайн-совместимостью
    - DEFAULT_CLUSTER_THRESHOLD = 4.0
-   - Упрощённый глобальный wrapper: (function (global) { ... })(window);
-   - Сохранён API: init, toLab, deltaE, findNearest, extractDominant
-   - ΔE2000, Lab кэширование и прочие улучшения сохранены
+   - Глобальный namespace window.ColorGlitch.colorScience + window.colorScience
+   - Сохранён API: init, toLab, deltaE, findNearest, extractDominant, getColorProfile
+   - Загружает каталог из window.COLORGLITCH_CATALOG / catalogData без сетевых запросов
 */
 
 console.log("colorScience loaded");
 
 (function (global) {
   'use strict';
+
+  var ns = global.ColorGlitch = global.ColorGlitch || {};
 
   const state = {
     catalog: [],        // [{id,name,hex,source,lab}]
@@ -29,10 +30,6 @@ console.log("colorScience loaded");
     const withHash = s.startsWith('#') ? s : ('#' + s);
     const up = withHash.toUpperCase();
     return (/^#[0-9A-F]{6}$/.test(up)) ? up : null;
-  }
-
-  function isHex(hex) {
-    return typeof hex === 'string' && /^#[0-9A-F]{6}$/.test(hex.toUpperCase());
   }
 
   function hexToRgb(hex) {
@@ -170,17 +167,29 @@ console.log("colorScience loaded");
     return deltaE;
   }
 
-  // --- Initialization: load catalog and cache Lab for each valid entry ---
-  async function init({ catalogPath, catalogData, cacheLab = true, onProgress } = {}) {
+  function resolveCatalogSource(catalogData) {
+    if (Array.isArray(catalogData) && catalogData.length) return catalogData.slice();
+    if (Array.isArray(global.COLORGLITCH_CATALOG) && global.COLORGLITCH_CATALOG.length) {
+      return global.COLORGLITCH_CATALOG.slice();
+    }
+    if (ns && Array.isArray(ns.catalog) && ns.catalog.length) {
+      return ns.catalog.slice();
+    }
+    if (Array.isArray(global.catalog) && global.catalog.length) {
+      return global.catalog.slice();
+    }
+    return [];
+  }
+
+  // --- Initialization: load catalog from static JS data (zero fetch) and cache Lab ---
+  async function init({ catalogData, cacheLab = true, onProgress } = {}) {
     try {
-      let catalog = Array.isArray(catalogData) ? catalogData.slice() : [];
-      if (!catalog.length && catalogPath && typeof fetch === 'function') {
-        const resp = await fetch(catalogPath);
-        catalog = await resp.json();
-      }
+      const catalog = resolveCatalogSource(catalogData);
 
       state.catalog = [];
-      state.labCache.clear();
+      if (cacheLab !== false) {
+        state.labCache.clear();
+      }
 
       const total = catalog.length;
       for (let idx = 0; idx < total; idx += 1) {
@@ -191,6 +200,7 @@ console.log("colorScience loaded");
         const lab = getLab(normalizedHex);
         state.catalog.push({
           id: item.id || item.name || normalizedHex,
+          original_id: item.original_id || '',
           name: item.name || '',
           hex: normalizedHex,
           source: item.source || 'catalog',
@@ -230,8 +240,6 @@ console.log("colorScience loaded");
   }
 
   // --- findNearest: preserve API, improve ranking using ΔE2000 and clustering ---
-  // findNearest(hexOrId, k = 5, options = {})
-  // options.clusterThreshold (number) overrides default threshold
   function findNearest(hexOrId, k = 5, options = {}) {
     try {
       let queryHex = null;
@@ -239,7 +247,23 @@ console.log("colorScience loaded");
         const maybe = normalizeHex(hexOrId);
         if (maybe) queryHex = maybe;
         else {
-          const found = state.catalog.find((it) => it.id === hexOrId);
+          let found = state.catalog.find((it) => it.id === hexOrId || it.original_id === hexOrId || it.name === hexOrId);
+          if (!found) {
+            const norm = (s) => String(s || '').trim().toLowerCase().replace(/[\s\-_\/\\–—]+/g, '');
+            const q = norm(hexOrId);
+            const qNoRal = q.replace(/^ral/, '');
+            const ncsMatch = q.match(/^(?:ncs)?s?(\d{4}(?:[rgby](?:\d{2}[rgby])?|n))$/);
+            const qNcsCore = ncsMatch ? ncsMatch[1] : '';
+            found = state.catalog.find((it) => {
+              const cOrig = norm(it.original_id);
+              const cId = norm(it.id);
+              const cName = norm(it.name);
+              if (cOrig === q || cId === q || cName === q) return true;
+              if (qNoRal && cOrig.replace(/^ral/, '') === qNoRal) return true;
+              if (qNcsCore && cOrig.replace(/^(?:ncs)?s?/, '') === qNcsCore) return true;
+              return false;
+            });
+          }
           if (found) queryHex = found.hex;
         }
       } else {
@@ -255,12 +279,12 @@ console.log("colorScience loaded");
         ? Math.max(0, requestedThreshold)
         : DEFAULT_CLUSTER_THRESHOLD;
 
-
       const candidates = state.catalog.map((item) => {
         const lab = item.lab || getLab(item.hex);
 
         return {
           id: item.id,
+          original_id: item.original_id || '',
           name: item.name,
           hex: item.hex,
           source: item.source,
@@ -269,14 +293,11 @@ console.log("colorScience loaded");
           chroma: Math.sqrt((lab.a * lab.a) + (lab.b * lab.b)),
           L: lab.L,
           hueShift: Math.sqrt(((lab.a - qLab.a) * (lab.a - qLab.a)) + ((lab.b - qLab.b) * (lab.b - qLab.b)))
-
         };
       }).sort((a, b) => a.deltaE - b.deltaE);
 
       const chosen = [];
       const chosenByHex = new Set();
-
-
 
       const canAdd = (candidate) => {
         if (!candidate || candidate.hex === queryHex || chosenByHex.has(candidate.hex)) return false;
@@ -330,10 +351,16 @@ console.log("colorScience loaded");
         if (!canAdd(c)) continue;
         chosen.push(c);
         chosenByHex.add(c.hex);
-
       }
 
-      const output = chosen.slice(0, k).map(({ id, name, hex, source, deltaE }) => ({ id, name, hex, source, deltaE }));
+      const output = chosen.slice(0, k).map(({ id, original_id, name, hex, source, deltaE: dE }) => ({
+        id,
+        original_id,
+        name,
+        hex,
+        source,
+        deltaE: dE
+      }));
       return ok(output);
     } catch (e) {
       return fail(e && e.message ? e.message : 'findNearest failed');
@@ -356,7 +383,6 @@ console.log("colorScience loaded");
       return fail(e && e.message ? e.message : 'extractDominant failed');
     }
   }
-
 
   function rgbToHsl(r, g, b) {
     const rn = r / 255;
@@ -431,7 +457,6 @@ console.log("colorScience loaded");
     return ok(profile);
   }
 
-
   // --- Exported API ---
   const api = {
     init,
@@ -445,6 +470,25 @@ console.log("colorScience loaded");
     _getLab: getLab,
     _deltaE2000Lab: deltaE2000Lab
   };
+
+  // Pre-seed from static catalog if already loaded before colorScience.js
+  const preloadedCatalog = resolveCatalogSource();
+  if (preloadedCatalog.length) {
+    for (let idx = 0; idx < preloadedCatalog.length; idx += 1) {
+      const item = preloadedCatalog[idx];
+      if (!item || !item.hex) continue;
+      const normalizedHex = normalizeHex(item.hex);
+      if (!normalizedHex) continue;
+      state.catalog.push({
+        id: item.id || item.name || normalizedHex,
+        original_id: item.original_id || '',
+        name: item.name || '',
+        hex: normalizedHex,
+        source: item.source || 'catalog',
+        lab: getLab(normalizedHex)
+      });
+    }
+  }
 
   // --- Minimal inline sanity checks (non-fatal) ---
   (function _selfTests() {
@@ -465,6 +509,6 @@ console.log("colorScience loaded");
     }
   }());
 
-  // Простой глобальный экспорт в конце (по просьбе)
+  ns.colorScience = api;
   global.colorScience = api;
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

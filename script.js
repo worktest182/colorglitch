@@ -1,6 +1,8 @@
 (function (global) {
   'use strict';
 
+  var ns = global.ColorGlitch = global.ColorGlitch || {};
+
   var app = {
     wall: null,
     lighting: null,
@@ -10,7 +12,7 @@
     lightingState: { lighting: 'warm', intensity: 4500 },
     segmentState: {},
 
-init: function () {
+    init: function () {
       console.log("ColorGlitch: Начинаю инициализацию...");
 
       this.initWall();
@@ -32,8 +34,9 @@ init: function () {
     },
 
     initWall: function () {
-      if (global.ColorGlitchWall && typeof global.ColorGlitchWall.init === 'function') {
-        this.wall = global.ColorGlitchWall.init({
+      var wallMod = ns.Wall || global.ColorGlitchWall;
+      if (wallMod && typeof wallMod.init === 'function') {
+        this.wall = wallMod.init({
           onSegmentChange: function (_, index) {
             console.log('Main: Выбран сегмент №' + index);
             app.syncCurrentColorWithActiveSegment();
@@ -45,11 +48,12 @@ init: function () {
     },
 
     initOrchestrator: function () {
-      if (!global.ColorGlitchOrchestrator || typeof global.ColorGlitchOrchestrator.init !== 'function') return;
-      var result = global.ColorGlitchOrchestrator.init({
-        colorScience: global.colorScience,
-        harmony: global.ColorGlitchHarmony,
-        lighting: global.ColorGlitchLighting
+      var orchestrator = ns.Orchestrator || global.ColorGlitchOrchestrator;
+      if (!orchestrator || typeof orchestrator.init !== 'function') return;
+      var result = orchestrator.init({
+        colorScience: ns.colorScience || global.colorScience,
+        harmony: ns.Harmony || global.ColorGlitchHarmony,
+        lighting: ns.Lighting || global.ColorGlitchLighting
       });
       if (!result || !result.ok) {
         console.warn('Main: Orchestrator не инициализирован полностью.', result && result.errors);
@@ -57,8 +61,9 @@ init: function () {
     },
 
     initLighting: function () {
-      if (!global.ColorGlitchLighting || typeof global.ColorGlitchLighting.init !== 'function') return;
-      this.lighting = global.ColorGlitchLighting.init({
+      var lightingMod = ns.Lighting || global.ColorGlitchLighting;
+      if (!lightingMod || typeof lightingMod.init !== 'function') return;
+      this.lighting = lightingMod.init({
         initialState: { lighting: 'warm', intensity: 4500 },
         onStateChange: function (nextState) {
           app.applyLighting(nextState);
@@ -67,13 +72,15 @@ init: function () {
     },
 
     initImagePalette: function () {
-      if (!global.ColorGlitchImagePalette || typeof global.ColorGlitchImagePalette.init !== 'function') return;
-      this.imagePalette = global.ColorGlitchImagePalette.init();
+      var imagePaletteMod = ns.ImagePalette || global.ColorGlitchImagePalette;
+      if (!imagePaletteMod || typeof imagePaletteMod.init !== 'function') return;
+      this.imagePalette = imagePaletteMod.init();
     },
 
     initColorPicker: function () {
-      if (!global.ColorGlitchColorPicker || typeof global.ColorGlitchColorPicker.init !== 'function') return;
-      this.colorPicker = global.ColorGlitchColorPicker.init({
+      var pickerMod = ns.ColorPicker || global.ColorGlitchColorPicker;
+      if (!pickerMod || typeof pickerMod.init !== 'function') return;
+      this.colorPicker = pickerMod.init({
         initialColor: this.currentColor,
         onColorInput: function (hex) {
           app.currentColor = hex;
@@ -98,7 +105,7 @@ init: function () {
     bindEvents: function () {
       var applyBtn = document.getElementById('applyColorButton');
       var colorInput = document.getElementById('color-input');
-      
+
       if (applyBtn && colorInput) {
         applyBtn.addEventListener('click', function () {
           var rawInput = colorInput.value.trim();
@@ -133,6 +140,11 @@ init: function () {
 
       segmentEl.removeAttribute('data-original-id');
       segmentEl.removeAttribute('data-hex');
+      segmentEl.removeAttribute('title');
+      delete segmentEl.dataset.appliedColorId;
+      delete segmentEl.dataset.appliedColorName;
+      delete segmentEl.dataset.appliedColorCatalog;
+      delete segmentEl.dataset.appliedColorHex;
 
       if (segId !== null && this.segmentState[segId]) {
         this.segmentState[segId].baseHex = '#AABBCC'; // дефолтный серый
@@ -173,25 +185,39 @@ init: function () {
     applyColorToActiveSegment: function (val) {
       if (!this.wall) return;
       this.ensureSegmentState();
-      
+
       var activeIndex = this.wall.getActiveSegmentIndex();
       var activeSegment = this.getAllSegments()[activeIndex];
       if (!activeSegment) return;
 
       var colorInput = document.getElementById('color-input');
       var rawInput = colorInput ? colorInput.value.trim() : '';
+      var pickerColor = this.colorPicker && typeof this.colorPicker.getColor === 'function'
+        ? this.colorPicker.getColor()
+        : null;
+      var displayId = rawInput
+        || (pickerColor && (pickerColor.original_id || pickerColor.name || pickerColor.hex))
+        || val;
 
-      if (rawInput) {
-        activeSegment.setAttribute('data-original-id', rawInput);
-      } else if (!activeSegment.getAttribute('data-original-id')) {
-        activeSegment.setAttribute('data-original-id', val);
-      }
-      
+      activeSegment.setAttribute('data-original-id', displayId);
+      activeSegment.setAttribute('data-hex', val);
+      activeSegment.dataset.appliedColorId = displayId;
+      activeSegment.dataset.appliedColorName = (pickerColor && pickerColor.name) ? pickerColor.name : '';
+      activeSegment.dataset.appliedColorCatalog = (pickerColor && pickerColor.catalog) ? pickerColor.catalog : '';
+      activeSegment.dataset.appliedColorHex = val;
+      activeSegment.removeAttribute('title');
+
       var segmentId = activeSegment.getAttribute('data-segment') || String(activeIndex);
       if (this.segmentState[segmentId]) {
         this.segmentState[segmentId].baseHex = val;
         this.segmentState[segmentId].appliedHex = null;
-        this.segmentState[segmentId].appliedMeta = null;
+        this.segmentState[segmentId].appliedMeta = pickerColor ? {
+          id: pickerColor.id || displayId,
+          original_id: displayId,
+          name: pickerColor.name || '',
+          catalog: pickerColor.catalog || '',
+          hex: val
+        } : null;
       }
     },
 
@@ -200,15 +226,19 @@ init: function () {
       segmentElement.dataset.hoverBound = 'true';
 
       segmentElement.addEventListener('mouseenter', function (e) {
-        var id = e.currentTarget.getAttribute('data-segment') || '0';
-        id = parseInt(id) + 1;
-
         var target = e.currentTarget;
-        var colorLabel = target.getAttribute('data-original-id');
-        
-        var hex = e.currentTarget.style.backgroundColor || '#CCCCCC';
-        if (app.segmentState[e.currentTarget.getAttribute('data-segment')]) {
-          var stateItem = app.segmentState[e.currentTarget.getAttribute('data-segment')];
+        var rawSegmentId = target.getAttribute('data-segment') || '0';
+        var id = parseInt(rawSegmentId, 10) + 1;
+
+        var stateItem = app.segmentState[rawSegmentId];
+        var meta = stateItem && stateItem.appliedMeta ? stateItem.appliedMeta : null;
+        var colorLabel = target.getAttribute('data-original-id')
+          || target.dataset.appliedColorId
+          || (meta && (meta.original_id || meta.name || meta.id))
+          || target.dataset.appliedColorName;
+
+        var hex = target.style.backgroundColor || '#CCCCCC';
+        if (stateItem) {
           hex = stateItem.appliedHex || stateItem.baseHex || hex;
         }
 
@@ -236,11 +266,14 @@ init: function () {
     setSegmentColor: function (segmentId, hex) {
       var segmentInfo = this.segmentState[segmentId];
       if (!segmentInfo || !segmentInfo.element) return;
-      
-      segmentInfo.appliedHex = hex;
 
-      if (global.ColorGlitchSimulation && typeof global.ColorGlitchSimulation.renderToElement === 'function') {
-        global.ColorGlitchSimulation.renderToElement(hex, { element: segmentInfo.element });
+      segmentInfo.appliedHex = hex;
+      segmentInfo.element.setAttribute('data-hex', hex);
+      segmentInfo.element.dataset.appliedColorHex = hex;
+
+      var simMod = ns.Simulation || global.ColorGlitchSimulation;
+      if (simMod && typeof simMod.renderToElement === 'function') {
+        simMod.renderToElement(hex, { element: segmentInfo.element });
       }
       if (this.wall && typeof this.wall.render === 'function') {
         this.wall.render();
@@ -248,8 +281,22 @@ init: function () {
     },
 
     updateSegmentMeta: function (segmentId, meta) {
-      if (!this.segmentState[segmentId]) return;
-      this.segmentState[segmentId].appliedMeta = meta || null;
+      var segmentInfo = this.segmentState[segmentId];
+      if (!segmentInfo) return;
+      segmentInfo.appliedMeta = meta || null;
+      if (segmentInfo.element && meta) {
+        var metaLabel = meta.original_id || meta.name || meta.id || '';
+        if (metaLabel) {
+          segmentInfo.element.setAttribute('data-original-id', metaLabel);
+          segmentInfo.element.dataset.appliedColorId = metaLabel;
+        }
+        if (meta.hex) {
+          segmentInfo.element.setAttribute('data-hex', meta.hex);
+          segmentInfo.element.dataset.appliedColorHex = meta.hex;
+        }
+        segmentInfo.element.dataset.appliedColorName = meta.name || '';
+        segmentInfo.element.dataset.appliedColorCatalog = meta.catalog || '';
+      }
     },
 
     setBaseColorForActiveSegment: function (hex) {
@@ -263,7 +310,7 @@ init: function () {
       this.segmentState[segmentId].baseHex = hex;
       this.segmentState[segmentId].appliedHex = null;
       this.segmentState[segmentId].appliedMeta = null;
-      
+
       activeSegment.removeAttribute('title');
       delete activeSegment.dataset.appliedColorId;
       delete activeSegment.dataset.appliedColorName;
@@ -279,8 +326,8 @@ init: function () {
       if (!activeSegment) return;
       var segmentId = activeSegment.getAttribute('data-segment') || String(activeIndex);
       var stateItem = this.segmentState[segmentId];
-      if (stateItem && stateItem.baseHex) {
-        this.currentColor = stateItem.baseHex;
+      if (stateItem && (stateItem.appliedHex || stateItem.baseHex)) {
+        this.currentColor = stateItem.appliedHex || stateItem.baseHex;
       }
     },
 
@@ -300,6 +347,7 @@ init: function () {
       var kelvin = this.lightingState && typeof this.lightingState.intensity === 'number' ? this.lightingState.intensity : 4500;
       var intensity = lightingMode === 'off' ? 0 : 1;
       var allSegments = this.getAllSegments();
+      var simMod = ns.Simulation || global.ColorGlitchSimulation;
 
       for (var i = 0; i < allSegments.length; i += 1) {
         var segment = allSegments[i];
@@ -308,8 +356,8 @@ init: function () {
         var baseHex = segmentInfo && segmentInfo.appliedHex ? segmentInfo.appliedHex : (segmentInfo && segmentInfo.baseHex ? segmentInfo.baseHex : this.currentColor);
         var finalHex = baseHex;
 
-        if (lightingMode !== 'off' && global.ColorGlitchSimulation && typeof global.ColorGlitchSimulation.simulate === 'function') {
-          var sim = global.ColorGlitchSimulation.simulate(baseHex, { kelvin: kelvin, intensity: intensity });
+        if (lightingMode !== 'off' && simMod && typeof simMod.simulate === 'function') {
+          var sim = simMod.simulate(baseHex, { kelvin: kelvin, intensity: intensity });
           if (sim && sim.ok && sim.result && sim.result.simulatedHex) {
             finalHex = sim.result.simulatedHex;
           }
@@ -317,16 +365,19 @@ init: function () {
 
         if (segment) {
           segment.style.backgroundColor = finalHex;
-          
+
           var span = segment.querySelector('span');
           if (span) {
-            var appliedColorId = segment.getAttribute('data-original-id') || segment.dataset.appliedColorId;
-            var appliedColorName = segment.dataset.appliedColorName;
-            
+            var meta = segmentInfo && segmentInfo.appliedMeta ? segmentInfo.appliedMeta : null;
+            var appliedColorId = segment.getAttribute('data-original-id')
+              || segment.dataset.appliedColorId
+              || (meta && (meta.original_id || meta.name || meta.id))
+              || segment.dataset.appliedColorName;
+
             if (appliedColorId) {
-              span.textContent = appliedColorId + (appliedColorName ? ' ' + appliedColorName : '');
+              span.textContent = appliedColorId;
             } else {
-              span.textContent = 'Сегмент ' + (parseInt(segmentId) + 1);
+              span.textContent = 'Сегмент ' + (parseInt(segmentId, 10) + 1);
             }
           }
         }
@@ -342,21 +393,28 @@ init: function () {
       var activeEl = this.wall.getActiveSegment();
       if (!activeEl) return;
 
-      if (global.ColorGlitchGlitchEffect && typeof global.ColorGlitchGlitchEffect.applyGlitch === 'function') {
-        global.ColorGlitchGlitchEffect.applyGlitch(activeEl);
+      var glitch = ns.GlitchEffect || global.ColorGlitchGlitchEffect;
+      if (glitch && typeof glitch.applyGlitch === 'function') {
+        glitch.applyGlitch(activeEl);
       }
     }
   };
 
-  global.ColorGlitchState = {
+  var stateApi = {
     getActiveSegmentId: function () { return app.getActiveSegmentId(); },
     updateSegmentMeta: function (segmentId, meta) { app.updateSegmentMeta(segmentId, meta); }
   };
 
-  global.ColorGlitchRenderer = {
+  var rendererApi = {
     setSegmentColor: function (segmentId, hex) { app.setSegmentColor(segmentId, hex); }
   };
 
+  ns.State = stateApi;
+  ns.Renderer = rendererApi;
+  ns.Main = app;
+
+  global.ColorGlitchState = stateApi;
+  global.ColorGlitchRenderer = rendererApi;
   global.ColorGlitchMain = app;
 
   document.addEventListener('DOMContentLoaded', function () {
@@ -385,21 +443,38 @@ init: function () {
       if (segmentEl) {
         segmentEl.setAttribute('data-original-id', originalId);
         segmentEl.setAttribute('data-hex', hex);
+        segmentEl.dataset.appliedColorId = originalId;
+        segmentEl.dataset.appliedColorName = item.name || '';
+        segmentEl.dataset.appliedColorCatalog = '';
+        segmentEl.dataset.appliedColorHex = hex;
+        segmentEl.removeAttribute('title');
 
         var segId = segmentEl.getAttribute('data-segment') || String(domIndex);
         if (app.segmentState[segId]) {
           app.segmentState[segId].baseHex = hex;
           app.segmentState[segId].appliedHex = null;
-          app.segmentState[segId].appliedMeta = null;
+          app.segmentState[segId].appliedMeta = {
+            id: originalId,
+            original_id: originalId,
+            name: item.name || '',
+            catalog: '',
+            hex: hex
+          };
         }
       }
     });
 
     if (data.lighting) {
       app.lightingState.intensity = data.lighting;
+      if (app.lighting && typeof app.lighting.sync === 'function') {
+        app.lighting.sync({
+          lighting: data.lighting > 4500 ? 'cool' : 'warm',
+          intensity: data.lighting
+        });
+      }
     }
 
     // Запускаем симуляцию освещения и рендер
     app.applyGlobalLighting();
   });
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

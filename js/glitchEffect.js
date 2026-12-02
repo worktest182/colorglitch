@@ -1,6 +1,8 @@
 (function attachGlitchEffectModule(global) {
   'use strict';
 
+  var ns = global.ColorGlitch = global.ColorGlitch || {};
+
   function applyGlitch(targetElement) {
     if (!targetElement || targetElement.dataset.glitchActive === 'true') {
       return;
@@ -43,8 +45,11 @@
     };
   }
 
-  global.ColorGlitchGlitchEffect = {
+  var api = {
     init: initGlitchEffect,
     applyGlitch: applyGlitch
   };
-})(window);
+
+  ns.GlitchEffect = api;
+  global.ColorGlitchGlitchEffect = api;
+})(typeof window !== 'undefined' ? window : globalThis);

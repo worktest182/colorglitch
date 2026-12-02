@@ -1,6 +1,8 @@
 (function attachWallModule(global) {
   'use strict';
 
+  var ns = global.ColorGlitch = global.ColorGlitch || {};
+
   var state = {
     activeSegmentIndex: 0,
     hoveredSegmentIndex: null,
@@ -8,15 +10,41 @@
     wallPanel: null,
     canvas: null,
     ctx: null,
-    wallImage: null
+    wallImage: null,
+    fallbackCanvas: null,
+    useFallbackCanvas: false
   };
 
+  function getImageDimensions(image) {
+    if (state.useFallbackCanvas && state.fallbackCanvas) {
+      return {
+        width: state.fallbackCanvas.width || 1200,
+        height: state.fallbackCanvas.height || 800
+      };
+    }
+    if (image && image.naturalWidth > 0 && image.naturalHeight > 0) {
+      return {
+        width: image.naturalWidth,
+        height: image.naturalHeight
+      };
+    }
+    return null;
+  }
+
   function getCanvasCoordinates(e, canvas, image) {
+    var dims = getImageDimensions(image);
+    if (!dims || !canvas) {
+      return { x: 0, y: 0, inside: false };
+    }
+
     var rect = canvas.getBoundingClientRect();
     var canvasWidth = rect.width;
     var canvasHeight = rect.height;
+    if (canvasWidth <= 0 || canvasHeight <= 0) {
+      return { x: 0, y: 0, inside: false };
+    }
 
-    var imageRatio = image.naturalWidth / image.naturalHeight;
+    var imageRatio = dims.width / dims.height;
     var canvasRatio = canvasWidth / canvasHeight;
 
     var drawWidth, drawHeight;
@@ -35,8 +63,8 @@
     var clientX = e.clientX - rect.left - offsetX;
     var clientY = e.clientY - rect.top - offsetY;
 
-    var scaleX = image.naturalWidth / drawWidth;
-    var scaleY = image.naturalHeight / drawHeight;
+    var scaleX = dims.width / drawWidth;
+    var scaleY = dims.height / drawHeight;
 
     var targetX = clientX * scaleX;
     var targetY = clientY * scaleY;
@@ -44,7 +72,7 @@
     return {
       x: targetX,
       y: targetY,
-      inside: (targetX >= 0 && targetX <= image.naturalWidth && targetY >= 0 && targetY <= image.naturalHeight)
+      inside: (targetX >= 0 && targetX <= dims.width && targetY >= 0 && targetY <= dims.height)
     };
   }
 
@@ -88,13 +116,14 @@
 
     if (state.canvas) {
       state.canvas.addEventListener('click', function (e) {
-        if (!state.canvas || !state.wallImage) return;
+        var dims = getImageDimensions(state.wallImage);
+        if (!state.canvas || !dims) return;
 
         var coords = getCanvasCoordinates(e, state.canvas, state.wallImage);
         if (!coords.inside) return;
 
-        var w = state.wallImage.naturalWidth;
-        var h = state.wallImage.naturalHeight;
+        var w = dims.width;
+        var h = dims.height;
         var ceilingY = h * 0.065;
         var floorY = h * 0.838;
         var leftX = w * 0.118;
@@ -113,14 +142,15 @@
       });
 
       state.canvas.addEventListener('mousemove', function (e) {
-        if (!state.canvas || !state.wallImage) return;
+        var dims = getImageDimensions(state.wallImage);
+        if (!state.canvas || !dims) return;
 
         var coords = getCanvasCoordinates(e, state.canvas, state.wallImage);
         var label = document.getElementById('wallColorIndicator');
 
         if (coords.inside) {
-          var w = state.wallImage.naturalWidth;
-          var h = state.wallImage.naturalHeight;
+          var w = dims.width;
+          var h = dims.height;
           var ceilingY = h * 0.065;
           var floorY = h * 0.838;
           var leftX = w * 0.118;
@@ -141,13 +171,19 @@
               var btn = state.segmentButtons[hoveredIndex];
               if (btn && label) {
                 var segmentId = btn.getAttribute('data-segment') || String(hoveredIndex);
-                var segmentNum = parseInt(segmentId) + 1;
-                
-                var colorLabel = btn.getAttribute('data-original-id');
-                
+                var segmentNum = parseInt(segmentId, 10) + 1;
+
+                var mainModule = ns.Main || global.ColorGlitchMain;
+                var segState = (mainModule && mainModule.segmentState && mainModule.segmentState[segmentId]) || null;
+                var segMeta = segState && segState.appliedMeta ? segState.appliedMeta : null;
+                var colorLabel = btn.getAttribute('data-original-id')
+                  || btn.dataset.appliedColorId
+                  || (segMeta && (segMeta.original_id || segMeta.name || segMeta.id))
+                  || btn.dataset.appliedColorName;
+
                 var hex = btn.style.backgroundColor || '#CCCCCC';
-                if (global.ColorGlitchMain && global.ColorGlitchMain.segmentState && global.ColorGlitchMain.segmentState[segmentId]) {
-                  hex = global.ColorGlitchMain.segmentState[segmentId].appliedHex || global.ColorGlitchMain.segmentState[segmentId].baseHex || hex;
+                if (segState) {
+                  hex = segState.appliedHex || segState.baseHex || hex;
                 }
 
                 label.textContent = "Сегмент " + segmentNum + ": " + (colorLabel ? colorLabel : hex);
@@ -237,10 +273,10 @@
     }
 
     state.wallImage = new Image();
-    state.wallImage.src = 'base_wall.png';
-
+    // Do NOT set crossOrigin on local file:// images (Chromium blocks local images with crossOrigin)
     state.wallImage.onload = function () {
-      if (state.canvas) {
+      state.useFallbackCanvas = false;
+      if (state.canvas && state.wallImage.naturalWidth > 0 && state.wallImage.naturalHeight > 0) {
         state.canvas.width = state.wallImage.naturalWidth;
         state.canvas.height = state.wallImage.naturalHeight;
       }
@@ -251,6 +287,8 @@
       console.warn("base_wall.png не найден. Генерируется резервный интерактивный шаблон.");
       generateFallbackWall();
     };
+
+    state.wallImage.src = 'base_wall.png';
   }
 
   function generateFallbackWall() {
@@ -258,6 +296,7 @@
     fallbackCanvas.width = 1200;
     fallbackCanvas.height = 800;
     var fCtx = fallbackCanvas.getContext('2d');
+    if (!fCtx) return;
 
     fCtx.fillStyle = '#EBEBEB';
     fCtx.fillRect(0, 0, 1200, 52);
@@ -283,13 +322,31 @@
     fCtx.fillStyle = shadowGlow;
     fCtx.fillRect(142, 52, 1058, 68);
 
-    state.wallImage.src = fallbackCanvas.toDataURL();
+    state.fallbackCanvas = fallbackCanvas;
+    state.useFallbackCanvas = true;
+
+    if (state.canvas) {
+      state.canvas.width = fallbackCanvas.width;
+      state.canvas.height = fallbackCanvas.height;
+    }
+
+    try {
+      var dataUrl = fallbackCanvas.toDataURL();
+      if (state.wallImage) {
+        state.wallImage.onerror = null;
+        state.wallImage.src = dataUrl;
+      }
+    } catch (err) {
+      // Safe fallback under strict canvas security policies: draw directly from fallbackCanvas
+      renderWall();
+    }
   }
 
   function renderWall() {
     var viewMode = 'schematic';
-    if (global.ColorGlitchOrchestrator && typeof global.ColorGlitchOrchestrator.getViewMode === 'function') {
-      viewMode = global.ColorGlitchOrchestrator.getViewMode();
+    var orchestrator = ns.Orchestrator || global.ColorGlitchOrchestrator;
+    if (orchestrator && typeof orchestrator.getViewMode === 'function') {
+      viewMode = orchestrator.getViewMode();
     }
 
     var schematicContainer = document.querySelector('.wall-segments-container');
@@ -306,69 +363,91 @@
     }
   }
 
+  function getDrawableWallSource() {
+    if (state.useFallbackCanvas && state.fallbackCanvas) {
+      return state.fallbackCanvas;
+    }
+    if (state.wallImage && state.wallImage.complete && state.wallImage.naturalWidth > 0) {
+      return state.wallImage;
+    }
+    if (state.fallbackCanvas) {
+      return state.fallbackCanvas;
+    }
+    return null;
+  }
+
   function drawPhotoCanvas() {
-    if (!state.ctx || !state.wallImage || !state.wallImage.complete) return;
+    var source = getDrawableWallSource();
+    if (!state.ctx || !state.canvas || !source) return;
 
     var w = state.canvas.width;
     var h = state.canvas.height;
+    if (!w || !h) return;
 
-    state.ctx.clearRect(0, 0, w, h);
-    state.ctx.globalCompositeOperation = 'source-over';
-    state.ctx.drawImage(state.wallImage, 0, 0, w, h);
+    try {
+      state.ctx.clearRect(0, 0, w, h);
+      state.ctx.globalCompositeOperation = 'source-over';
+      state.ctx.drawImage(source, 0, 0, w, h);
 
-    var ceilingY = h * 0.065;
-    var floorY = h * 0.838;
-    var leftX = w * 0.118;
-    var rightX = w * 1.000;
-    var wallWidth = rightX - leftX;
-    var wallHeight = floorY - ceilingY;
+      var ceilingY = h * 0.065;
+      var floorY = h * 0.838;
+      var leftX = w * 0.118;
+      var rightX = w * 1.000;
+      var wallWidth = rightX - leftX;
+      var wallHeight = floorY - ceilingY;
 
-    state.ctx.save();
-    state.ctx.beginPath();
-    state.ctx.rect(leftX, ceilingY, wallWidth, wallHeight);
-    state.ctx.clip();
+      state.ctx.save();
+      state.ctx.beginPath();
+      state.ctx.rect(leftX, ceilingY, wallWidth, wallHeight);
+      state.ctx.clip();
 
-    var numSegments = state.segmentButtons.length || 4;
-    var segmentWidth = wallWidth / numSegments;
+      var numSegments = state.segmentButtons.length || 4;
+      var segmentWidth = wallWidth / numSegments;
 
-    for (var i = 0; i < numSegments; i++) {
-      var btn = state.segmentButtons[i];
-      var color = btn ? (btn.style.backgroundColor || '#CCCCCC') : '#CCCCCC';
-      state.ctx.fillStyle = color;
-      state.ctx.fillRect(leftX + i * segmentWidth, ceilingY, segmentWidth, wallHeight);
+      for (var i = 0; i < numSegments; i++) {
+        var btn = state.segmentButtons[i];
+        var color = btn ? (btn.style.backgroundColor || '#CCCCCC') : '#CCCCCC';
+        state.ctx.fillStyle = color;
+        state.ctx.fillRect(leftX + i * segmentWidth, ceilingY, segmentWidth, wallHeight);
+      }
+
+      if (state.hoveredSegmentIndex !== null && state.hoveredSegmentIndex < numSegments) {
+        state.ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+        state.ctx.fillRect(
+          leftX + state.hoveredSegmentIndex * segmentWidth,
+          ceilingY,
+          segmentWidth,
+          wallHeight
+        );
+      }
+
+      if (state.activeSegmentIndex < numSegments) {
+        state.ctx.lineWidth = 3;
+        state.ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        state.ctx.strokeRect(
+          leftX + state.activeSegmentIndex * segmentWidth + 1.5,
+          ceilingY + 1.5,
+          segmentWidth - 3,
+          wallHeight - 3
+        );
+      }
+
+      state.ctx.restore();
+
+      state.ctx.save();
+      state.ctx.globalCompositeOperation = 'multiply';
+      state.ctx.drawImage(source, 0, 0, w, h);
+      state.ctx.restore();
+    } catch (err) {
+      console.warn('ColorGlitchWall: Ошибка отрисовки холста:', err && err.message ? err.message : err);
     }
-
-    if (state.hoveredSegmentIndex !== null && state.hoveredSegmentIndex < numSegments) {
-      state.ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-      state.ctx.fillRect(
-        leftX + state.hoveredSegmentIndex * segmentWidth,
-        ceilingY,
-        segmentWidth,
-        wallHeight
-      );
-    }
-
-    if (state.activeSegmentIndex < numSegments) {
-      state.ctx.lineWidth = 3;
-      state.ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
-      state.ctx.strokeRect(
-        leftX + state.activeSegmentIndex * segmentWidth + 1.5,
-        ceilingY + 1.5,
-        segmentWidth - 3,
-        wallHeight - 3
-      );
-    }
-
-    state.ctx.restore();
-
-    state.ctx.save();
-    state.ctx.globalCompositeOperation = 'multiply';
-    state.ctx.drawImage(state.wallImage, 0, 0, w, h);
-    state.ctx.restore();
   }
 
-  global.ColorGlitchWall = {
+  var api = {
     init: initWall,
     render: renderWall
   };
-})(window);
+
+  ns.Wall = api;
+  global.ColorGlitchWall = api;
+})(typeof window !== 'undefined' ? window : globalThis);

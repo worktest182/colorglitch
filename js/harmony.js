@@ -1,17 +1,16 @@
-// harmony.js — Чистая логика "Дизайнера" (Стабилизированная версия, Этап 1)
-(function (root, factory) {
-  if (typeof define === 'function' && define.amd) define([], factory);
-  else if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.ColorGlitchHarmony = factory(root);
-}(typeof self !== 'undefined' ? self : this, function (root) {
+// harmony.js — Чистая логика "Дизайнера" (классический скрипт для file:// и HTTP)
+(function (global) {
   'use strict';
 
-  // Изолируем глобальный контекст для безопасности SSR / Node / Bundlers
-  const globalObj = typeof window !== 'undefined' ? window : (root || {});
+  var ns = global.ColorGlitch = global.ColorGlitch || {};
+
   const SWATCH_LIMIT = 12;
   const MIN_RECOMMENDATION_DELTA_E = 4.0;
   const NEAREST_POOL_MULTIPLIER = 6;
 
+  function getColorScience() {
+    return (ns && ns.colorScience) || global.colorScience || null;
+  }
 
   function isHex(hex) { return typeof hex === 'string' && /^#[0-9A-Fa-f]{6}$/.test(hex); }
   function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
@@ -41,8 +40,9 @@
   };
 
   function getProfile(hex) {
-    if (globalObj.colorScience && typeof globalObj.colorScience.getColorProfile === 'function') {
-      const r = globalObj.colorScience.getColorProfile(hex);
+    const cs = getColorScience();
+    if (cs && typeof cs.getColorProfile === 'function') {
+      const r = cs.getColorProfile(hex);
       if (r && r.ok) return r.result;
     }
     return { hue: 0, saturation: 0, lightness: 50, baseFamily: 'default', isLight: false, isDark: false };
@@ -94,8 +94,9 @@
   }
 
   function getLabMetrics(hex) {
-    if (globalObj.colorScience && typeof globalObj.colorScience.toLab === 'function') {
-      const labResult = globalObj.colorScience.toLab(hex);
+    const cs = getColorScience();
+    if (cs && typeof cs.toLab === 'function') {
+      const labResult = cs.toLab(hex);
       if (labResult && labResult.ok && labResult.result) {
         const lab = labResult.result;
         return {
@@ -115,7 +116,6 @@
     const lightness = Number(profile.lightness) || 0;
     const chroma = Number(metrics.chroma) || 0;
 
-    // Only activate the guardrail for hot, vivid bases; pastels/muted/standard colors keep the legacy math.
     return saturation >= 68 && chroma >= 50 && lightness >= 25 && lightness <= 72;
   }
 
@@ -128,10 +128,7 @@
     const lightness = metrics.labL;
     const chroma = metrics.chroma;
 
-    // "Air": high lightness with low saturation/chroma so vivid bases have visual breathing room.
     const isAiryPastel = lightness >= 78 && hsl.s <= 35 && chroma <= 38;
-
-    // "Depth": low lightness, but not an over-saturated neon-dark that would reintroduce vibration.
     const isDeepGraphic = lightness <= 30 && hsl.s <= 70 && chroma <= 62;
 
     return isAiryPastel || isDeepGraphic;
@@ -141,7 +138,6 @@
     if (!isHighlySaturatedBase(profile, baseHex)) return null;
     return passesVibrantBaseGuard;
   }
-
 
   function materialize(rule, base, t) {
     const isRelative = typeof rule.mode === 'string';
@@ -261,8 +257,6 @@
     return targets;
   }
 
-
-
   function mapScenarioTargets(baseHex) {
     const profile = getProfile(baseHex);
     const familyRules = DESIGN_RULES[profile.baseFamily] || DESIGN_RULES.default;
@@ -280,30 +274,26 @@
   }
 
   function passesDiversity(candidate, picked, minDeltaE) {
-    if (!globalObj.colorScience || typeof globalObj.colorScience.deltaE !== 'function') return true;
-
+    const cs = getColorScience();
+    if (!cs || typeof cs.deltaE !== 'function') return true;
 
     for (let i = 0; i < picked.length; i += 1) {
-      const d = globalObj.colorScience.deltaE(candidate.hex, picked[i].hex);
+      const d = cs.deltaE(candidate.hex, picked[i].hex);
       if (d && d.ok && d.result <= minDeltaE) return false;
     }
-
 
     return true;
   }
 
-
   function pickBatchNearestPaints(targets, limit, minDeltaE, candidateFilter) {
-    const cs = globalObj.colorScience;
+    const cs = getColorScience();
     if (!cs || !cs._state || !Array.isArray(cs._state.catalog) || typeof cs._getLab !== 'function' || typeof cs._deltaE2000Lab !== 'function') {
       return null;
     }
 
-
     const targetLabs = targets.map((target) => {
       try { return cs._getLab(target); } catch (e) { return null; }
     }).filter(Boolean);
-
 
     if (!targetLabs.length) return [];
 
@@ -318,6 +308,7 @@
 
       return {
         id: item.id,
+        original_id: item.original_id || '',
         name: item.name || '',
         hex: item.hex.toUpperCase(),
         source: item.source,
@@ -339,13 +330,12 @@
     return picked;
   }
 
-  // ПОЧИНЕНО: Регистронезависимый ключ + глубокий поиск с perceptual diversity фильтром.
   function nearestRealPaints(targets, k, options) {
+    const cs = getColorScience();
     const limit = k || SWATCH_LIMIT;
     const minDeltaE = (options && options.minDeltaE) || MIN_RECOMMENDATION_DELTA_E;
     const candidateFilter = options && typeof options.candidateFilter === 'function' ? options.candidateFilter : null;
     const batchPicked = pickBatchNearestPaints(targets, limit, minDeltaE, candidateFilter);
-
 
     if (batchPicked) return batchPicked.slice(0, limit);
 
@@ -354,27 +344,24 @@
     const poolMultiplier = candidateFilter ? Math.max(NEAREST_POOL_MULTIPLIER, 20) : NEAREST_POOL_MULTIPLIER;
     const poolSize = Math.max(limit * poolMultiplier, 48);
 
-
-    // Рассчитываем квоту: сколько максимум красок может дать ОДНА математическая точка
     const quotaPerTarget = Math.ceil(limit / (targets.length || 1));
 
     targets.forEach((t) => {
-      if (!globalObj.colorScience || typeof globalObj.colorScience.findNearest !== 'function') return;
+      if (!cs || typeof cs.findNearest !== 'function') return;
 
-      const r = globalObj.colorScience.findNearest(t, poolSize, { clusterThreshold: minDeltaE });
+      const r = cs.findNearest(t, poolSize, { clusterThreshold: minDeltaE });
       if (!r || !r.ok || !Array.isArray(r.result)) return;
 
-      let addedFromTarget = 0; // Счетчик для текущей точки
+      let addedFromTarget = 0;
 
       for (let i = 0; i < r.result.length; i += 1) {
-        // Если текущая точка уже забила свою квоту, переходим к следующей цели
         if (addedFromTarget >= quotaPerTarget || picked.length >= limit) break;
 
         const c = r.result[i];
         const key = c.hex.toUpperCase();
         const candidate = {
-
           id: c.id,
+          original_id: c.original_id || '',
           name: c.name || '',
           hex: key,
           source: c.source
@@ -388,26 +375,23 @@
           addedFromTarget += 1;
         }
       }
-
     });
 
     return picked.slice(0, limit);
   }
 
-
   function sortByLightnessDescending(paints) {
-    if (!globalObj.colorScience || typeof globalObj.colorScience.toLab !== 'function') return paints;
+    const cs = getColorScience();
+    if (!cs || typeof cs.toLab !== 'function') return paints;
 
     return paints.slice().sort((a, b) => {
-      const labA = globalObj.colorScience.toLab(a.hex);
-      const labB = globalObj.colorScience.toLab(b.hex);
+      const labA = cs.toLab(a.hex);
+      const labB = cs.toLab(b.hex);
       const lightnessA = labA && labA.ok ? labA.result.L : 0;
       const lightnessB = labB && labB.ok ? labB.result.L : 0;
       return lightnessB - lightnessA;
     });
   }
-
-
 
   // ГЛАВНЫЙ МЕТОД: Генерация чистых, дедуплицированных данных
   function generateVariations(hex) {
@@ -418,22 +402,16 @@
     const recommendationFilter = getRecommendationFilter(profile, hex);
     const recommendationOptions = recommendationFilter ? { candidateFilter: recommendationFilter } : null;
 
-
     const monoPaints = sortByLightnessDescending(nearestRealPaints(targets.monochrome, SWATCH_LIMIT, recommendationOptions));
     const contrastPaints = nearestRealPaints(targets.contrastAccent, SWATCH_LIMIT, recommendationOptions);
 
-
-    // Извлекаем сырые списки для природной гармонии и нейтральных партнеров с запасом
     const naturalRaw = nearestRealPaints(targets.naturalHarmony, SWATCH_LIMIT, recommendationOptions);
     const neutralRaw = nearestRealPaints(targets.neutralPartners, SWATCH_LIMIT, recommendationOptions);
 
-
-    // ПОЧИНЕНО: Сквозной дедуп для объединенного бакета Harmony
     const harmonyPaints = [];
     const harmonySeen = new Set();
 
-    // Заливаем сначала природные компаньоны, затем добиваем нейтралами до 12 уникальных    
-      naturalRaw.concat(neutralRaw).forEach((c) => {
+    naturalRaw.concat(neutralRaw).forEach((c) => {
       const key = c.hex.toUpperCase();
       if (!harmonySeen.has(key) && harmonyPaints.length < SWATCH_LIMIT && passesDiversity(c, harmonyPaints, MIN_RECOMMENDATION_DELTA_E)) {
         harmonySeen.add(key);
@@ -447,17 +425,19 @@
       contrast: contrastPaints
     };
 
-    // Безопасная отправка кастомного события через глобальный контекст
-    if (typeof globalObj.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    if (typeof global.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
       const event = new CustomEvent('colorGlitchHarmonyGenerated', { detail: cleanResult });
-      globalObj.dispatchEvent(event);
+      global.dispatchEvent(event);
     }
 
     return { ok: true, result: cleanResult };
   }
 
-  return {
+  const api = {
     init: function () { return { ok: true }; },
     generateVariations: generateVariations
   };
-}));
+
+  ns.Harmony = api;
+  global.ColorGlitchHarmony = api;
+})(typeof window !== 'undefined' ? window : globalThis);

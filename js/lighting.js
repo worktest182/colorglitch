@@ -2,6 +2,8 @@
 (function attachLightingModule(global) {
   'use strict';
 
+  var ns = global.ColorGlitch = global.ColorGlitch || {};
+
   function initLighting(options) {
     var config = options || {};
     var WARM_PRESET_INTENSITY = 2800;
@@ -11,8 +13,8 @@
     var coolButton = document.querySelector('[data-lighting="cool"]');
     var toggleButton = document.getElementById('toggleLightingButton');
     var rangeInput = document.getElementById('lightIntensity');
-    
-    // Элементы отображения температуры из нашего нового HTML
+
+    // Элементы отображения температуры из HTML
     var intensityValueLabel = document.getElementById('lightIntensityValue');
     var intensityBubble = document.getElementById('lightIntensityBubble');
 
@@ -43,25 +45,33 @@
         intensityBubble.textContent = textValue;
         // Двигаем баббл вслед за ползунком (интерьерная эстетика)
         if (rangeInput) {
-          var pct = (state.intensity - rangeInput.min) / (rangeInput.max - rangeInput.min) * 100;
+          var min = Number(rangeInput.min) || 2000;
+          var max = Number(rangeInput.max) || 6500;
+          var pct = max > min ? ((state.intensity - min) / (max - min)) * 100 : 0;
           intensityBubble.style.left = 'calc(' + pct + '% + (' + (8 - pct * 0.15) + 'px))';
         }
       }
 
       // Переключаем классы активности у кнопок пресетов
-      if (warmButton) warmButton.classList.toggle('active', state.lighting === 'warm');
-      if (coolButton) coolButton.classList.toggle('active', state.lighting === 'cool');
-      
+      if (warmButton) {
+        warmButton.classList.toggle('active', state.lighting === 'warm');
+        warmButton.setAttribute('aria-pressed', String(state.lighting === 'warm'));
+      }
+      if (coolButton) {
+        coolButton.classList.toggle('active', state.lighting === 'cool');
+        coolButton.setAttribute('aria-pressed', String(state.lighting === 'cool'));
+      }
+
       // Обновляем кнопку полного отключения
       if (toggleButton) {
         if (state.lighting === 'off') {
           toggleButton.textContent = 'Включить освещение';
-          toggleButton.classList.add('active');
+          toggleButton.classList.add('active', 'is-off');
           toggleButton.setAttribute('aria-pressed', 'true');
           if (rangeInput) rangeInput.disabled = true; // Блокируем ползунок, если свет выключен
         } else {
           toggleButton.textContent = 'Отключить освещение';
-          toggleButton.classList.remove('active');
+          toggleButton.classList.remove('active', 'is-off');
           toggleButton.setAttribute('aria-pressed', 'false');
           if (rangeInput) rangeInput.disabled = false;
         }
@@ -155,7 +165,10 @@
     };
   }
 
-  global.ColorGlitchLighting = {
+  var api = {
     init: initLighting
   };
-})(window);
+
+  ns.Lighting = api;
+  global.ColorGlitchLighting = api;
+})(typeof window !== 'undefined' ? window : globalThis);
